@@ -78,7 +78,6 @@
 
 <script>
   const $ = id => document.getElementById(id);
-  let source = ""; // source image as base64, without the data: prefix
 
   try { $("api").value = localStorage.getItem("apiUrl") || ""; } catch {}
   $("api").onchange = () => {
@@ -90,19 +89,16 @@
   document.querySelectorAll("[name=mode]").forEach(r => r.onchange = () => {
     const edit = mode() === "edit";
     $("editBox").hidden = !edit;
-    $("sizeBox").hidden = edit;
     $("file").required = edit;
     $("go").textContent = edit ? "Edit" : "Generate";
   });
 
   $("file").onchange = () => {
     const f = $("file").files[0];
-    source = "";
     $("preview").hidden = true;
     if (!f) return;
     const reader = new FileReader();
     reader.onload = () => {
-      source = reader.result.split(",")[1];
       $("preview").src = reader.result;
       $("preview").hidden = false;
     };
@@ -112,33 +108,26 @@
   $("form").onsubmit = async e => {
     e.preventDefault();
     const m = mode();
-    if (m === "edit" && !source) { $("status").textContent = "Image is not ready yet, try again."; return; }
+    if (m === "edit" && !$("file").files[0]) { $("status").textContent = "Image is not ready yet, try again."; return; }
 
-    const body = {
-      prompt: $("prompt").value,
-      negative_prompt: $("neg").value,
-      steps: +$("steps").value,
-      seed: +$("seed").value
-    };
-    if (m === "edit") body.image = source;
-    else { body.width = +$("width").value; body.height = +$("height").value; }
+    const fd = new FormData();
+    for (const [key, id] of [["prompt","prompt"],["negative_prompt","neg"],["steps","steps"],["seed","seed"],["width","width"],["height","height"]])
+      fd.append(key, $(id).value);
+    fd.append("mode", m);
+    if (m === "edit") fd.append("image", $("file").files[0]);
 
-    const url = $("api").value.trim().replace(/\/+$/, "") + "/" + m;
+    const url = $("api").value.trim().replace(/\/+$/, "") + "/generate";
     $("go").disabled = true;
     $("status").textContent = "Processing...";
     try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-      });
-      if (!res.ok) throw new Error("server returned " + res.status + " on /" + m);
-      const data = await res.json();
-      if (!data.image) throw new Error("response contains no image");
-      const src = "data:image/png;base64," + data.image;
-      $("output").src = $("download").href = src;
+      const res = await fetch(url, { method: "POST", body: fd });
+      if (!res.ok) throw new Error("server returned " + res.status);
+      const blob = await res.blob();
+      if (!blob.type.startsWith("image/")) throw new Error("response is not an image");
+      if ($("output").src) URL.revokeObjectURL($("output").src);
+      $("output").src = $("download").href = URL.createObjectURL(blob);
       $("output").hidden = $("download").hidden = false;
-      $("status").textContent = "Done. Seed: " + data.seed;
+      $("status").textContent = "Done.";
     } catch (err) {
       $("status").textContent = "Error: " + err.message;
     } finally {
